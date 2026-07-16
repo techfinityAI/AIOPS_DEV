@@ -1,0 +1,1377 @@
+{
+  "name": "1. AppOps Incident Ingest API",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## AppOps Incident Ingest API\n\n**Endpoint:** POST /webhook/incident-ingest\n\n**Auth:** Header `X-API-Key: <your-key>`\n\n**Flow:**\n1. Receive POST → Validate → Build Row (timestamp Issue Number) → Append → 201\n2. Validation failure → 400 immediately\n3. Unhandled error → Error Trigger → 500\n\n**Issue Number format:** ISSUE-YYYYMMDDHHMMSS"
+      },
+      "id": "62bf4624-beec-401b-959f-4a00a4e257fa",
+      "name": "Sticky Note e58df947",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "incident-ingest",
+        "authentication": "basicAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d13ed63e-56ea-4268-b36c-da7c3ece5ce3",
+      "name": "Receive Incident POST",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1120,
+        288
+      ],
+      "webhookId": "1dbdc0ac-fccb-482f-af67-6f7004fb9457",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "n4y1g2q2GU4RlC6G",
+          "name": "Unnamed credential"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst raw = $input.first().json.body;\n\n// Handle both JSON-parsed objects (application/json) and raw strings (text/plain)\nconst body = (typeof raw === 'string') ? JSON.parse(raw) : raw;\n\nconst mandatory = [\n  'incident_id','title','problem_statement','incident_description',\n  'start_time','impact_level','priority','severity','application_name',\n  'environment','systems_involved','affected_services','error_statement',\n  'initial_findings','tentative_root_cause','assigned_team','owner','username'\n];\n\nfor (const field of mandatory) {\n  const val = body[field];\n  if (val === undefined || val === null || val === '') {\n    return [{ json: { valid: false, error: 'Missing mandatory field: ' + field } }];\n  }\n  if (Array.isArray(val) && val.length === 0) {\n    return [{ json: { valid: false, error: 'Missing mandatory field: ' + field } }];\n  }\n}\n\nconst isoRe = /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$/;\n\nif (!isoRe.test(body.start_time)) {\n  return [{ json: { valid: false, error: 'start_time must be ISO-8601' } }];\n}\nif (body.end_time && !isoRe.test(body.end_time)) {\n  return [{ json: { valid: false, error: 'end_time must be ISO-8601' } }];\n}\nif (body.end_time && new Date(body.end_time) <= new Date(body.start_time)) {\n  return [{ json: { valid: false, error: 'end_time must be after start_time' } }];\n}\n\nconst validImpact = ['Critical','High','Medium','Low'];\nif (!validImpact.includes(body.impact_level)) {\n  return [{ json: { valid: false, error: 'impact_level must be one of: Critical, High, Medium, Low' } }];\n}\n\nconst priorityRe = /^P[1-5]$/;\nif (!priorityRe.test(body.priority)) {\n  return [{ json: { valid: false, error: 'priority must be P1 through P5' } }];\n}\n\nconst severityRe = /^SEV[1-4]$/;\nif (!severityRe.test(body.severity)) {\n  return [{ json: { valid: false, error: 'severity must be SEV1 through SEV4' } }];\n}\n\nif (body.users_impacted !== undefined && body.users_impacted !== null) {\n  if (!Number.isInteger(body.users_impacted)) {\n    return [{ json: { valid: false, error: 'users_impacted must be an integer' } }];\n  }\n}\n\nconst boolFields = ['customer_impact','sla_breach','deployment_related','known_error'];\nfor (const f of boolFields) {\n  if (body[f] !== undefined && body[f] !== null && typeof body[f] !== 'boolean') {\n    return [{ json: { valid: false, error: f + ' must be a boolean' } }];\n  }\n}\n\nconst arrFields = ['affected_services','timeline','tags'];\nfor (const f of arrFields) {\n  if (body[f] !== undefined && body[f] !== null && !Array.isArray(body[f])) {\n    return [{ json: { valid: false, error: f + ' must be an array' } }];\n  }\n}\n\nreturn [{ json: { valid: true, body } }];\n"
+      },
+      "id": "6db681ea-1ed2-469f-8b43-c089ec666c8c",
+      "name": "Validate Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "validation-pass",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f9dd9581-4348-41ee-a3b3-b574e4739f7a",
+      "name": "Is Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -672,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst b = $('Validate Request').first().json.body;\n\nconst now = new Date();\nconst now_iso = now.toISOString();\n\n// Build ISSUE-YYYYMMDDHHMMSS from current UTC timestamp\nconst pad = (n) => String(n).padStart(2, '0');\nconst yr  = now.getUTCFullYear();\nconst mo  = pad(now.getUTCMonth() + 1);\nconst dy  = pad(now.getUTCDate());\nconst hr  = pad(now.getUTCHours());\nconst mn  = pad(now.getUTCMinutes());\nconst sc  = pad(now.getUTCSeconds());\nconst issueNumber = 'ISSUE-' + yr + mo + dy + hr + mn + sc;\n\nconst status = 'Pending';\n\nconst affectedServices = Array.isArray(b.affected_services)\n  ? b.affected_services.join(', ')\n  : (b.affected_services || '');\nconst timeline = b.timeline ? JSON.stringify(b.timeline) : '';\nconst tags = Array.isArray(b.tags) ? b.tags.join(', ') : (b.tags || '');\n\nreturn [{\n  json: {\n    issue_number: issueNumber,\n    status,\n    created_datetime: now_iso,\n    row: {\n      'Issue Number':           issueNumber,\n      'Incident ID':            b.incident_id || '',\n      'Title':                  b.title || '',\n      'Problem Statement':      b.problem_statement || '',\n      'Incident Description':   b.incident_description || '',\n      'Start Time':             b.start_time || '',\n      'End Time':               b.end_time || '',\n      'Status':                 status,\n      'Impact Level':           b.impact_level || '',\n      'Priority':               b.priority || '',\n      'Severity':               b.severity || '',\n      'Business Impact':        b.business_impact || '',\n      'Application Name':       b.application_name || '',\n      'Environment':            b.environment || '',\n      'Region':                 b.region || '',\n      'Systems Involved':       b.systems_involved || '',\n      'Affected Services':      affectedServices,\n      'Error Statement':        b.error_statement || '',\n      'Error Code':             b.error_code || '',\n      'Monitoring Source':      b.monitoring_source || '',\n      'Alert Name':             b.alert_name || '',\n      'Alert ID':               b.alert_id || '',\n      'Initial Findings':       b.initial_findings || '',\n      'Tentative Root Cause':   b.tentative_root_cause || '',\n      'Mitigation Steps':       b.mitigation_steps || '',\n      'Resolution Summary':     b.resolution_summary || '',\n      'Assigned Team':          b.assigned_team || '',\n      'Owner':                  b.owner || '',\n      'Reported By':            b.reported_by || '',\n      'Username':               b.username || '',\n      'Customer Impact':        String(b.customer_impact ?? ''),\n      'Users Impacted':         b.users_impacted !== undefined ? String(b.users_impacted) : '',\n      'SLA Breach':             String(b.sla_breach ?? ''),\n      'Deployment Related':     String(b.deployment_related ?? ''),\n      'Change Request':         b.change_request || '',\n      'Known Error':            String(b.known_error ?? ''),\n      'Timeline':               timeline,\n      'Tags':                   tags,\n      'Additional Notes':       b.additional_notes || '',\n      'Ticket URL':             b.ticket_url || '',\n      'War Room Link':          b.war_room_link || '',\n      'Created Date Time':      now_iso,\n      'Last Updated Date Time': now_iso,\n      'Last Updated By':        b.username || '',\n    }\n  }\n}];\n"
+      },
+      "id": "02a88adf-e442-438b-81fd-5cda52994879",
+      "name": "Build Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -448,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": true, \"message\": \"Incident created successfully.\", \"issue_number\": $(\"Build Row\").item.json.issue_number, \"status\": $(\"Build Row\").item.json.status, \"created_datetime\": $(\"Build Row\").item.json.created_datetime } }}",
+        "options": {
+          "responseCode": 201,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "49590e9c-9cab-49ee-bbdc-01a9bc3a4c17",
+      "name": "Respond 201",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        224,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": false, \"error\": $json.error } }}",
+        "options": {
+          "responseCode": 400,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "c4fbb08a-bb5b-4881-84c4-dfe77ec94cad",
+      "name": "Respond 400",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -448,
+        384
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "f4737a11-18b6-4e92-8590-bdbed1daa810",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1120,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"success\": false, \"error\": \"Internal server error: \" + $json.execution.error.message } }}",
+        "options": {
+          "responseCode": 500,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              }
+            ]
+          }
+        }
+      },
+      "id": "17e5daa5-c991-4957-a821-fb2634bdc00b",
+      "name": "Respond 500",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -896,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1_se6UQ4btkHvcy2HHG746ahseNquJjGItkl68vUWXIM",
+          "mode": "list",
+          "cachedResultName": "test",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1_se6UQ4btkHvcy2HHG746ahseNquJjGItkl68vUWXIM/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Issue Number": "={{ $json.row[\"Issue Number\"] }}",
+            "Incident ID": "={{ $json.row[\"Incident ID\"] }}",
+            "Title": "={{ $json.row[\"Title\"] }}",
+            "Problem Statement": "={{ $json.row[\"Problem Statement\"] }}",
+            "Incident Description": "={{ $json.row[\"Incident Description\"] }}",
+            "Start Time": "={{ $json.row[\"Start Time\"] }}",
+            "End Time": "={{ $json.row[\"End Time\"] }}",
+            "Status": "={{ $json.row[\"Status\"] }}",
+            "Impact Level": "={{ $json.row[\"Impact Level\"] }}",
+            "Priority": "={{ $json.row[\"Priority\"] }}",
+            "Severity": "={{ $json.row[\"Severity\"] }}",
+            "Business Impact": "={{ $json.row[\"Business Impact\"] }}",
+            "Application Name": "={{ $json.row[\"Application Name\"] }}",
+            "Environment": "={{ $json.row[\"Environment\"] }}",
+            "Region": "={{ $json.row[\"Region\"] }}",
+            "Systems Involved": "={{ $json.row[\"Systems Involved\"] }}",
+            "Affected Services": "={{ $json.row[\"Affected Services\"] }}",
+            "Error Statement": "={{ $json.row[\"Error Statement\"] }}",
+            "Error Code": "={{ $json.row[\"Error Code\"] }}",
+            "Monitoring Source": "={{ $json.row[\"Monitoring Source\"] }}",
+            "Alert Name": "={{ $json.row[\"Alert Name\"] }}",
+            "Alert ID": "={{ $json.row[\"Alert ID\"] }}",
+            "Initial Findings": "={{ $json.row[\"Initial Findings\"] }}",
+            "Tentative Root Cause": "={{ $json.row[\"Tentative Root Cause\"] }}",
+            "Mitigation Steps": "={{ $json.row[\"Mitigation Steps\"] }}",
+            "Resolution Summary": "={{ $json.row[\"Resolution Summary\"] }}",
+            "Assigned Team": "={{ $json.row[\"Assigned Team\"] }}",
+            "Owner": "={{ $json.row[\"Owner\"] }}",
+            "Reported By": "={{ $json.row[\"Reported By\"] }}",
+            "Username": "={{ $json.row[\"Username\"] }}",
+            "Customer Impact": "={{ $json.row[\"Customer Impact\"] }}",
+            "Users Impacted": "={{ $json.row[\"Users Impacted\"] }}",
+            "SLA Breach": "={{ $json.row[\"SLA Breach\"] }}",
+            "Deployment Related": "={{ $json.row[\"Deployment Related\"] }}",
+            "Change Request": "={{ $json.row[\"Change Request\"] }}",
+            "Known Error": "={{ $json.row[\"Known Error\"] }}",
+            "Timeline": "={{ $json.row[\"Timeline\"] }}",
+            "Tags": "={{ $json.row[\"Tags\"] }}",
+            "Additional Notes": "={{ $json.row[\"Additional Notes\"] }}",
+            "Ticket URL": "={{ $json.row[\"Ticket URL\"] }}",
+            "War Room Link": "={{ $json.row[\"War Room Link\"] }}",
+            "Created Date Time": "={{ $json.row[\"Created Date Time\"] }}",
+            "Last Updated Date Time": "={{ $json.row[\"Last Updated Date Time\"] }}",
+            "Last Updated By": "={{ $json.row[\"Last Updated By\"] }}"
+          },
+          "schema": [
+            {
+              "id": "Issue Number",
+              "displayName": "Issue Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Incident ID",
+              "displayName": "Incident ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Title",
+              "displayName": "Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Problem Statement",
+              "displayName": "Problem Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Incident Description",
+              "displayName": "Incident Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Start Time",
+              "displayName": "Start Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "End Time",
+              "displayName": "End Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Impact Level",
+              "displayName": "Impact Level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Priority",
+              "displayName": "Priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Severity",
+              "displayName": "Severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Business Impact",
+              "displayName": "Business Impact",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Application Name",
+              "displayName": "Application Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Environment",
+              "displayName": "Environment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Region",
+              "displayName": "Region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Systems Involved",
+              "displayName": "Systems Involved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Affected Services",
+              "displayName": "Affected Services",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Error Statement",
+              "displayName": "Error Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Error Code",
+              "displayName": "Error Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Monitoring Source",
+              "displayName": "Monitoring Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Alert Name",
+              "displayName": "Alert Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Alert ID",
+              "displayName": "Alert ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Initial Findings",
+              "displayName": "Initial Findings",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Tentative Root Cause",
+              "displayName": "Tentative Root Cause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Mitigation Steps",
+              "displayName": "Mitigation Steps",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Resolution Summary",
+              "displayName": "Resolution Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Assigned Team",
+              "displayName": "Assigned Team",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Owner",
+              "displayName": "Owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Reported By",
+              "displayName": "Reported By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Username",
+              "displayName": "Username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Customer Impact",
+              "displayName": "Customer Impact",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Users Impacted",
+              "displayName": "Users Impacted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "SLA Breach",
+              "displayName": "SLA Breach",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Deployment Related",
+              "displayName": "Deployment Related",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Change Request",
+              "displayName": "Change Request",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Known Error",
+              "displayName": "Known Error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Timeline",
+              "displayName": "Timeline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Tags",
+              "displayName": "Tags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Additional Notes",
+              "displayName": "Additional Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Ticket URL",
+              "displayName": "Ticket URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "War Room Link",
+              "displayName": "War Room Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Created Date Time",
+              "displayName": "Created Date Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Last Updated Date Time",
+              "displayName": "Last Updated Date Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "Last Updated By",
+              "displayName": "Last Updated By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED"
+        }
+      },
+      "id": "a57c0e85-2b67-4b51-9678-7e6b4a9ca51b",
+      "name": "Append Incident Row1",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        0,
+        0
+      ],
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "ysnxerSWX9AF491X",
+          "mode": "list",
+          "cachedResultName": "incident data",
+          "cachedResultUrl": "/projects/0fxgcxygzV7pSQJR/datatables/ysnxerSWX9AF491X"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "issue_number": "={{ $json.issue_number }}",
+            "status": "={{ $json.status }}",
+            "created_datetime": "={{ $json.created_datetime }}",
+            "row_Incident_ID": "={{ $json.row['Incident ID'] }}",
+            "row_Title": "={{ $json.row.Title }}",
+            "row_Problem_Statement": "={{ $json.row['Problem Statement'] }}",
+            "row_Incident_Description": "={{ $json.row['Incident Description'] }}",
+            "row_Start_Time": "={{ $json.row['Start Time'] }}",
+            "row_End_Time": "={{ $json.row['End Time'] }}",
+            "row_Status": "={{ $json.row.Status }}",
+            "row_Impact_Level": "={{ $json.row['Impact Level'] }}",
+            "row_Priority": "={{ $json.row.Priority }}",
+            "row_Severity": "={{ $json.row.Severity }}",
+            "row_Business_Impact": "={{ $json.row['Business Impact'] }}",
+            "row_Application_Name": "={{ $json.row['Application Name'] }}",
+            "row_Environment": "={{ $json.row.Environment }}",
+            "row_Region": "={{ $json.row.Region }}",
+            "row_Systems_Involved": "={{ $json.row['Systems Involved'] }}",
+            "row_Affected_Services": "={{ $json.row['Affected Services'] }}",
+            "row_Error_Statement": "={{ $json.row['Error Statement'] }}",
+            "row_Error_Code": "={{ $json.row['Error Code'] }}",
+            "row_Monitoring_Source": "={{ $json.row['Monitoring Source'] }}",
+            "row_Alert_Name": "={{ $json.row['Alert Name'] }}",
+            "row_Alert_ID": "={{ $json.row['Alert ID'] }}",
+            "row_Initial_Findings": "={{ $json.row['Initial Findings'] }}",
+            "row_Tentative_Root_Cause": "={{ $json.row['Tentative Root Cause'] }}",
+            "row_Mitigation_Steps": "={{ $json.row['Mitigation Steps'] }}",
+            "row_Resolution_Summary": "={{ $json.row['Resolution Summary'] }}",
+            "row_Assigned_Team": "={{ $json.row['Assigned Team'] }}",
+            "row_Owner": "={{ $json.row.Owner }}",
+            "row_Reported_By": "={{ $json.row['Reported By'] }}",
+            "row_Username": "={{ $json.row.Username }}",
+            "row_Customer_Impact": "={{ $json.row['Customer Impact'] }}",
+            "row_Users_Impacted": "={{ $json.row['Users Impacted'] }}",
+            "row_SLA_Breach": "={{ $json.row['SLA Breach'] }}",
+            "row_Deployment_Related": "={{ $json.row['Deployment Related'] }}",
+            "row_Change_Request": "={{ $json.row['Change Request'] }}",
+            "row_Known_Error": "={{ $json.row['Known Error'] }}",
+            "row_Timeline": "={{ $json.row.Timeline }}",
+            "row_Tags": "={{ $json.row.Tags }}",
+            "row_Additional_Notes": "={{ $json.row['Additional Notes'] }}",
+            "row_Ticket_URL": "={{ $json.row['Ticket URL'] }}",
+            "row_War_Room_Link": "={{ $json.row['War Room Link'] }}",
+            "row_Created_Date_Time": "={{ $json.row['Created Date Time'] }}",
+            "row_Last_Updated_Date_Time": "={{ $json.row['Last Updated Date Time'] }}",
+            "row_Last_Updated_By": "={{ $json.row['Last Updated By'] }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "issue_number",
+              "displayName": "issue_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "created_datetime",
+              "displayName": "created_datetime",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Issue_Number",
+              "displayName": "row_Issue_Number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Incident_ID",
+              "displayName": "row_Incident_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Title",
+              "displayName": "row_Title",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Problem_Statement",
+              "displayName": "row_Problem_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Incident_Description",
+              "displayName": "row_Incident_Description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Start_Time",
+              "displayName": "row_Start_Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_End_Time",
+              "displayName": "row_End_Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Status",
+              "displayName": "row_Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Impact_Level",
+              "displayName": "row_Impact_Level",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Priority",
+              "displayName": "row_Priority",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Severity",
+              "displayName": "row_Severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Business_Impact",
+              "displayName": "row_Business_Impact",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Application_Name",
+              "displayName": "row_Application_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Environment",
+              "displayName": "row_Environment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Region",
+              "displayName": "row_Region",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Systems_Involved",
+              "displayName": "row_Systems_Involved",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Affected_Services",
+              "displayName": "row_Affected_Services",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Error_Statement",
+              "displayName": "row_Error_Statement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Error_Code",
+              "displayName": "row_Error_Code",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Monitoring_Source",
+              "displayName": "row_Monitoring_Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Alert_Name",
+              "displayName": "row_Alert_Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Alert_ID",
+              "displayName": "row_Alert_ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Initial_Findings",
+              "displayName": "row_Initial_Findings",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Tentative_Root_Cause",
+              "displayName": "row_Tentative_Root_Cause",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Mitigation_Steps",
+              "displayName": "row_Mitigation_Steps",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Resolution_Summary",
+              "displayName": "row_Resolution_Summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Assigned_Team",
+              "displayName": "row_Assigned_Team",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Owner",
+              "displayName": "row_Owner",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Reported_By",
+              "displayName": "row_Reported_By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Username",
+              "displayName": "row_Username",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Customer_Impact",
+              "displayName": "row_Customer_Impact",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Users_Impacted",
+              "displayName": "row_Users_Impacted",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_SLA_Breach",
+              "displayName": "row_SLA_Breach",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Deployment_Related",
+              "displayName": "row_Deployment_Related",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Change_Request",
+              "displayName": "row_Change_Request",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Known_Error",
+              "displayName": "row_Known_Error",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Timeline",
+              "displayName": "row_Timeline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Tags",
+              "displayName": "row_Tags",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Additional_Notes",
+              "displayName": "row_Additional_Notes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Ticket_URL",
+              "displayName": "row_Ticket_URL",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_War_Room_Link",
+              "displayName": "row_War_Room_Link",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Created_Date_Time",
+              "displayName": "row_Created_Date_Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Last_Updated_Date_Time",
+              "displayName": "row_Last_Updated_Date_Time",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "row_Last_Updated_By",
+              "displayName": "row_Last_Updated_By",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        192
+      ],
+      "id": "1e7187cf-a3c9-455a-88f5-2eba4a6ac547",
+      "name": "Insert row"
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "issue_number",
+        "options": {
+          "fileName": "data"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        -192,
+        368
+      ],
+      "id": "15808834-6c5b-4e5f-9980-26d6f62b2201",
+      "name": "Convert to File1",
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "/home/node/files/test.txt",
+        "options": {
+          "append": true
+        }
+      },
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        16,
+        368
+      ],
+      "id": "669e1f0d-60fa-44a4-9564-37563cd9adbd",
+      "name": "Read/Write Files from Disk",
+      "disabled": true
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Incident POST": {
+      "main": [
+        [
+          {
+            "node": "Validate Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Request": {
+      "main": [
+        [
+          {
+            "node": "Is Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Valid?": {
+      "main": [
+        [
+          {
+            "node": "Build Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 400",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Row": {
+      "main": [
+        [
+          {
+            "node": "Insert row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Convert to File1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Append Incident Row1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Respond 500",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Incident Row1": {
+      "main": [
+        [
+          {
+            "node": "Respond 201",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert row": {
+      "main": [
+        [
+          {
+            "node": "Respond 201",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to File1": {
+      "main": [
+        [
+          {
+            "node": "Read/Write Files from Disk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read/Write Files from Disk": {
+      "main": [
+        [
+          {
+            "node": "Respond 201",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "7ca3d688-6718-4453-9c13-7bbfce8c9b42",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "92cd49ca2049d015636be6312319eb13a9df8aeac4591b53767e90c345d2e975"
+  },
+  "nodeGroups": [],
+  "id": "ynMR4lkeHOFvjCuf",
+  "tags": []
+}
