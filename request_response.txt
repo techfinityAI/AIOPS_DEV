@@ -1,0 +1,86 @@
+
+Add auth simple after adding credentials 
+
+
+request :
+{
+  "incident_id": "INC00012399",
+  "title": "Payment API Failure After Production Deployment",
+  "problem_statement": "Customers are unable to complete online payments due to API failures.",
+  "incident_description": "Following the deployment of release v3.5.2, the Payment API started returning HTTP 500 errors, preventing customers from completing transactions.",
+  "start_time": "2026-06-30T09:15:00Z",
+  "end_time": "2026-06-30T10:45:00Z",
+  "impact_level": "Critical",
+  "priority": "P1",
+  "severity": "SEV1",
+  "business_impact": "Customers unable to place orders, resulting in revenue loss.",
+  "application_name": "Digital Commerce Platform",
+  "environment": "Production",
+  "region": "US-East",
+  "systems_involved": "payment-api,checkout-service,redis,postgres,kubernetes",
+  "affected_services": [
+    "Payment API",
+    "Checkout Service",
+    "Order Service"
+  ],
+  "error_statement": "HTTP 500 Internal Server Error",
+  "error_code": "PAY-500",
+  "monitoring_source": "Dynatrace",
+  "alert_name": "Payment API Error Spike",
+  "alert_id": "ALT-567890",
+  "initial_findings": "Application pods showed high memory usage and frequent restarts.",
+  "tentative_root_cause": "Possible memory leak introduced in release v3.5.2.",
+  "mitigation_steps": "Rolled back to previous application version and restarted affected pods.",
+  "resolution_summary": "Rollback restored service successfully. Monitoring confirms error rate returned to normal.",
+  "assigned_team": "Application Operations",
+  "owner": "John Doe",
+  "reported_by": "Dynatrace",
+  "username": "jdoe",
+  "customer_impact": true,
+  "users_impacted": 15234,
+  "sla_breach": false,
+  "deployment_related": true,
+  "change_request": "CHG00045678",
+  "known_error": false,
+  "timeline": [
+    {
+      "time": "2026-06-30T09:15:00Z",
+      "event": "Monitoring alert triggered."
+    },
+    {
+      "time": "2026-06-30T09:18:00Z",
+      "event": "Incident bridge opened."
+    },
+    {
+      "time": "2026-06-30T09:30:00Z",
+      "event": "Application Operations engaged."
+    },
+    {
+      "time": "2026-06-30T10:05:00Z",
+      "event": "Rollback initiated."
+    },
+    {
+      "time": "2026-06-30T10:40:00Z",
+      "event": "Services restored."
+    }
+  ],
+  "tags": [
+    "production",
+    "payments",
+    "critical",
+    "deployment"
+  ],
+  "additional_notes": "Issue started immediately after deployment of version 3.5.2.",
+  "ticket_url": "https://servicenow.company.com/incident/INC00012345",
+  "war_room_link": "https://teams.microsoft.com/l/meetup-join/example"
+}
+
+
+response:
+{
+    "success": true,
+    "message": "Incident created successfully.",
+    "issue_number": "ISSUE-20260716082015",
+    "status": "Pending",
+    "created_datetime": "2026-07-16T08:20:15.264Z"
+}
